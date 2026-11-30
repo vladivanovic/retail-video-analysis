@@ -8,7 +8,9 @@
  h1{font-size:18px;color:#58a6ff;margin:4px 0 12px}
  .grid{display:grid;grid-template-columns:2fr 1fr;gap:16px;max-width:1400px}
  .card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px}
- img{width:100%;border-radius:6px;background:#000}
+ img{width:100%;border-radius:6px;background:#000;display:block}
+ .overlay-wrap{position:relative}
+ .overlay-wrap canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
  .stat{font-size:22px;font-weight:600;color:#7ee787;margin:6px 0 0}
  .lbl{font-size:11px;text-transform:uppercase;color:#8b949e}
  table{width:100%;border-collapse:collapse;margin-top:10px}
@@ -18,13 +20,19 @@
 <body>
 <h1>retail-video-analysis — live YOLO26 telemetry</h1>
 <div class="grid">
- <div class="card"><span class="lbl">annotated stream</span><br><img src="/video.mjpg"></div>
+ <div class="card"><span class="lbl">annotated stream + footfall heatmap (cumulative person positions)</span><br>
+  <div class="overlay-wrap"><img src="/video.mjpg"><canvas id="heat"></canvas></div>
+ </div>
  <div class="card"><span class="lbl">telemetry (live)</span>
   <div class="stat" id="fps">– fps</div><div class="lbl">inference fps</div>
   <div class="stat" id="ms">– ms</div><div class="lbl">inference latency</div>
   <div class="stat" id="tracks">–</div><div class="lbl">unique tracks seen</div>
   <table id="counts"></table>
  </div>
+</div>
+<div class="card" style="max-width:1400px;margin-top:16px">
+ <span class="lbl">busiest times of day — per hour, last 24 h</span>
+ <div id="chart"></div>
 </div>
 <script>
 function render(t){
@@ -45,6 +53,59 @@ try {
  ws.onmessage = e => render(JSON.parse(e.data));
  ws.onerror = poll; ws.onclose = poll;
 } catch (e) { poll(); }
+
+/* footfall heatmap overlay */
+const hc = document.getElementById("heat"), hx = hc.getContext("2d");
+async function pullHeat(){
+ try{
+  const t = await (await fetch("/api/heatmap")).json();
+  hc.width = t.grid_w * 12; hc.height = t.grid_h * 12;
+  hx.clearRect(0, 0, hc.width, hc.height);
+  for (let y = 0; y < t.grid_h; y++) for (let x = 0; x < t.grid_w; x++){
+   const v = t.cells[y][x];
+   if (v <= 0.01) continue;
+   hx.fillStyle = `rgba(255,60,0,${Math.min(0.85, v * 0.85)})`;
+   hx.fillRect(x * 12, y * 12, 12, 12);
+  }
+ }catch(e){}
+}
+setInterval(pullHeat, 2000); pullHeat();
+
+/* busiest times of day — SVG line chart */
+async function pullHistory(){
+ try{
+  const h = await (await fetch("/api/history?hours=24")).json();
+  const persons = h.per_class["person"] || [];
+  const uniq = h.unique_tracks_per_hour || [];
+  document.getElementById("chart").innerHTML = lineSVG(persons, uniq);
+ }catch(e){}
+}
+function lineSVG(persons, uniq){
+ if (!persons.length && !uniq.length)
+  return `<p style="color:#8b949e">no history yet — accumulating…</p>`;
+ const W = 1200, H = 230, P = 36;
+ const now = Date.now() / 1000, day = 24 * 3600;
+ const minX = Math.min(now - day, ...persons.map(p => p.ts), ...uniq.map(p => p.ts));
+ const maxX = Math.max(now, ...persons.map(p => p.ts), ...uniq.map(p => p.ts));
+ const maxN = Math.max(1, ...persons.map(p => p.n), ...uniq.map(p => p.n));
+ const X = ts => P + (ts - minX) / ((maxX - minX) || 1) * (W - 2 * P);
+ const Y = n => H - P - (n / maxN) * (H - 2 * P);
+ const path = arr => arr.map((p, i) => `${i ? "L" : "M"}${X(p.ts).toFixed(1)},${Y(p.n).toFixed(1)}`).join(" ");
+ const ticks = persons.length ? persons : uniq;
+ const labels = ticks.map(p =>
+  `<text x="${X(p.ts).toFixed(1)}" y="${H - P + 14}" fill="#8b949e" font-size="10" text-anchor="middle">${new Date(p.ts * 1000).getHours()}h</text>`).join("");
+ return `<svg width="100%" viewBox="0 0 ${W} ${H}">
+  <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#30363d"/>
+  <line x1="${P}" y1="${P}" x2="${P}" y2="${H - P}" stroke="#30363d"/>
+  <text x="${P}" y="${P - 8}" fill="#f85149" font-size="12">detections/h (person)</text>
+  <text x="${P + 180}" y="${P - 8}" fill="#58a6ff" font-size="12">unique tracks/h</text>
+  <text x="${P - 8}" y="${Y(maxN) + 4}" fill="#8b949e" font-size="10" text-anchor="end">${maxN}</text>
+  <path d="${path(persons)}" fill="none" stroke="#f85149" stroke-width="2"/>
+  <path d="${path(uniq)}" fill="none" stroke="#58a6ff" stroke-width="2"/>
+  ${labels}
+ </svg>`;
+}
+setInterval(pullHistory, 60000); pullHistory();
 </script>
 </body>
 </html>

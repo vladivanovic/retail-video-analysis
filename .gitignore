@@ -32,6 +32,7 @@ htmlcov/
 *.cache
 runs/
 datasets/
+data/
 wandb/
 mlruns/
 

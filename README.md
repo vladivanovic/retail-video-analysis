@@ -19,6 +19,17 @@ FastAPI:  GET /            dashboard
 The pipeline always infers on the newest frame and skips stale ones, so a slow
 model never builds a backlog. RTSP URLs are never logged with credentials.
 
+## Footfall analytics
+
+- **Where-busiest:** cumulative person-centroid heatmap (32×18 grid), served at
+  `/api/heatmap` and overlaid on the live stream in the dashboard.
+- **When-busiest:** per-minute class counts + unique-track first-seens persisted
+  to `data/telemetry.db` (SQLite, git-ignored); `/api/history?hours=24` returns
+  hourly series — rendered as the "busiest times of day" line chart.
+- Basket tracking: COCO `person` covers footfall zero-shot; basket detection
+  needs a fine-tune (see Training-data plan — Universe basket sets are
+  seed-size only).
+
 ## Setup
 
 ```bash
@@ -91,8 +102,10 @@ weights into `models/`.
 - [x] RTSP ingest → YOLO26 inference loop (freshest-frame, auto-reconnect)
 - [x] Detection → structured telemetry (classes, counts, tracks, FPS)
 - [x] Web app: live annotated stream + telemetry dashboard (MJPEG + WS)
+- [x] Footfall heatmap + busiest-times-of-day history (SQLite-backed)
 - [ ] Meraki MV RTSP link provisioning via Meraki API (camera offline)
-- [ ] Retail fine-tune (data plan above)
+- [ ] Basket fine-tune (seed set downloaded; needs self-collected frames)
+- [ ] Zone polygons for per-region queue counts
 - [ ] TensorRT engine export for Jetson deployment
 
 ## License note

@@ -14,13 +14,17 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .config import load_settings
 from .detector import Detector
+from .heatmap import Heatmap
 from .ingest import FrameSource
+from .store import Store
 from .telemetry import Telemetry
 
 settings = load_settings()
 source = FrameSource(settings)
 detector = Detector(settings.model, settings.conf, settings.imgsz, settings.device)
 telemetry = Telemetry()
+store = Store()
+heatmap = Heatmap()
 
 _state_lock = threading.Lock()
 _state = {"jpeg": None, "seq": 0}
@@ -40,6 +44,8 @@ def _pipeline():
         ms = (time.time() - t0) * 1000
         ok, jpg = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
         telemetry.update(dets, ms)
+        store.record(dets)
+        heatmap.update(dets, frame.shape)
         if ok:
             with _state_lock:
                 _state["jpeg"], _state["seq"] = jpg.tobytes(), seq
@@ -49,6 +55,7 @@ def _pipeline():
 async def lifespan(_app: FastAPI):
     threading.Thread(target=_pipeline, daemon=True, name="pipeline").start()
     source.start()
+    store.start()
     yield
 
 
@@ -66,6 +73,16 @@ async def api_telemetry():
     snap["capture_fps"] = round(source.capture_fps, 2)
     snap["source"] = "rtsp://<redacted>" if settings.source.startswith("rtsp") else settings.source
     return JSONResponse(snap)
+
+
+@app.get("/api/heatmap")
+async def api_heatmap():
+    return JSONResponse(heatmap.snapshot())
+
+
+@app.get("/api/history")
+async def api_history(hours: int = 24):
+    return JSONResponse(store.history(hours=max(1, min(hours, 24 * 30))))
 
 
 async def _mjpeg():
