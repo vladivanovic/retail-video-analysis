@@ -97,6 +97,11 @@ the Ultralytics download script. Training on the Orin is feasible (systemd-run
 `MemoryMax=48G` escape for the Hermes cgroup), or train in the cloud and drop
 weights into `models/`.
 
+Note: this host's egress goes through Cisco Secure Access TLS inspection. The
+Cisco root is trusted system-wide, but Python's requests uses its own certifi
+bundle — set `REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt` (already
+in `.env`) for any Python HTTP to intercepted domains.
+
 ## Roadmap
 
 - [x] RTSP ingest → YOLO26 inference loop (freshest-frame, auto-reconnect)
