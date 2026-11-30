@@ -20,6 +20,18 @@ pip install -U pip
 pip install ultralytics
 ```
 
+## Verified environment (Jetson AGX Orin, L4T R39.2.2 / CUDA 13.2)
+
+- torch 2.15.0+cu132 / torchvision (PTX JIT → sm_87 iGPU, bf16 matmul 15.2 ms ≈ GPU)
+- ultralytics 8.4.222, OpenCV 5.1.0
+- `yolo26n.pt` CUDA inference: ~26 ms on a 1080p frame steady-state (~34 FPS)
+
+Install torch from the cu132 index (PyPI aarch64 default is not the Tegra-good path):
+
+```bash
+pip install --pre torch torchvision --extra-index-url https://download.pytorch.org/whl/cu132
+```
+
 ## Model
 
 `models/` holds local weights (git-ignored — see `models/MANIFEST.md` for
