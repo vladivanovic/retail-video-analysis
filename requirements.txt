@@ -1,0 +1,6 @@
+ultralytics>=8.4.0
+lap>=0.5.12
+opencv-python>=4.10
+numpy>=1.26
+fastapi>=0.115
+uvicorn[standard]>=0.30

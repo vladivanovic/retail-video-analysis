@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>retail-video-analysis</title>
+<style>
+ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;margin:0;padding:16px}
+ h1{font-size:18px;color:#58a6ff;margin:4px 0 12px}
+ .grid{display:grid;grid-template-columns:2fr 1fr;gap:16px;max-width:1400px}
+ .card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px}
+ img{width:100%;border-radius:6px;background:#000}
+ .stat{font-size:22px;font-weight:600;color:#7ee787;margin:6px 0 0}
+ .lbl{font-size:11px;text-transform:uppercase;color:#8b949e}
+ table{width:100%;border-collapse:collapse;margin-top:10px}
+ td{padding:3px 6px;border-bottom:1px solid #21262d;font-size:14px}
+</style>
+</head>
+<body>
+<h1>retail-video-analysis — live YOLO26 telemetry</h1>
+<div class="grid">
+ <div class="card"><span class="lbl">annotated stream</span><br><img src="/video.mjpg"></div>
+ <div class="card"><span class="lbl">telemetry (live)</span>
+  <div class="stat" id="fps">– fps</div><div class="lbl">inference fps</div>
+  <div class="stat" id="ms">– ms</div><div class="lbl">inference latency</div>
+  <div class="stat" id="tracks">–</div><div class="lbl">unique tracks seen</div>
+  <table id="counts"></table>
+ </div>
+</div>
+<script>
+function render(t){
+ fps.textContent = t.infer_fps + " fps";
+ ms.textContent = t.inference_ms + " ms";
+ tracks.textContent = t.unique_tracks_seen;
+ counts.innerHTML = Object.entries(t.current_counts)
+   .map(([c,n]) => `<tr><td>${c}</td><td>${n}</td></tr>`).join("")
+   || "<tr><td colspan='2'>no detections in frame</td></tr>";
+}
+let polling = false;
+function poll(){
+ if (polling) return; polling = true;
+ setInterval(async () => render(await (await fetch("/api/telemetry")).json()), 1000);
+}
+try {
+ const ws = new WebSocket(`ws://${location.host}/ws`);
+ ws.onmessage = e => render(JSON.parse(e.data));
+ ws.onerror = poll; ws.onclose = poll;
+} catch (e) { poll(); }
+</script>
+</body>
+</html>

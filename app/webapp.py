@@ -1,0 +1,106 @@
+"""FastAPI webapp: MJPEG annotated stream + live telemetry (WebSocket + REST).
+
+Run:  RVA_SOURCE=rtsp://... python -m app.webapp   (or RVA_SOURCE=demo)
+"""
+import asyncio
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import cv2
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from .config import load_settings
+from .detector import Detector
+from .ingest import FrameSource
+from .telemetry import Telemetry
+
+settings = load_settings()
+source = FrameSource(settings)
+detector = Detector(settings.model, settings.conf, settings.imgsz, settings.device)
+telemetry = Telemetry()
+
+_state_lock = threading.Lock()
+_state = {"jpeg": None, "seq": 0}
+
+
+def _pipeline():
+    """Grabs the freshest frame, infers, publishes annotated JPEG + telemetry."""
+    last_seq = -1
+    while True:
+        frame, seq = source.latest()
+        if frame is None or seq == last_seq:
+            time.sleep(0.01)
+            continue
+        last_seq = seq
+        t0 = time.time()
+        dets, annotated = detector.infer(frame)
+        ms = (time.time() - t0) * 1000
+        ok, jpg = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        telemetry.update(dets, ms)
+        if ok:
+            with _state_lock:
+                _state["jpeg"], _state["seq"] = jpg.tobytes(), seq
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    threading.Thread(target=_pipeline, daemon=True, name="pipeline").start()
+    source.start()
+    yield
+
+
+app = FastAPI(title="retail-video-analysis", lifespan=lifespan)
+
+
+@app.get("/")
+async def index():
+    return Path(__file__).with_name("static").joinpath("index.html").read_text()
+
+
+@app.get("/api/telemetry")
+async def api_telemetry():
+    snap = telemetry.snapshot()
+    snap["capture_fps"] = round(source.capture_fps, 2)
+    snap["source"] = "rtsp://<redacted>" if settings.source.startswith("rtsp") else settings.source
+    return JSONResponse(snap)
+
+
+async def _mjpeg():
+    last = -1
+    header = b"Content-Type: image/jpeg\r\nContent-Length: "
+    while True:
+        with _state_lock:
+            jpg, seq = _state["jpeg"], _state["seq"]
+        if jpg is None or seq == last:
+            await asyncio.sleep(0.05)
+            continue
+        last = seq
+        yield b"--frame\r\n" + header + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n"
+
+
+@app.get("/video.mjpg")
+async def video():
+    return StreamingResponse(_mjpeg(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.websocket("/ws")
+async def ws(sock: WebSocket):
+    await sock.accept()
+    try:
+        while True:
+            await sock.send_json(telemetry.snapshot())
+            await asyncio.sleep(0.5)
+    except WebSocketDisconnect:
+        pass
+
+
+def main():
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=settings.port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()
