@@ -1,9 +1,12 @@
 """Where-busiest: cumulative person-centroid heatmap on a normalized grid."""
 import threading
 
+GRID_W = 32
+GRID_H = 18
+
 
 class Heatmap:
-    def __init__(self, grid_w: int = 32, grid_h: int = 18, classes=("person",)):
+    def __init__(self, grid_w: int = GRID_W, grid_h: int = GRID_H, classes=("person",)):
         self.grid_w = grid_w
         self.grid_h = grid_h
         self.classes = set(classes)

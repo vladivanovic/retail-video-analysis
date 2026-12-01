@@ -29,6 +29,10 @@
   <div class="stat" id="tracks">–</div><div class="lbl">unique tracks seen</div>
   <table id="counts"></table>
  </div>
+ <div class="card"><span class="lbl">dwell — seconds in current spot (per person)</span>
+  <div class="stat" id="dwellLong">–</div><div class="lbl">longest current stay</div>
+  <table id="dwellTable"></table>
+ </div>
 </div>
 <div class="card" style="max-width:1400px;margin-top:16px">
  <span class="lbl">busiest times of day — per hour, last 24 h</span>
@@ -106,6 +110,18 @@ function lineSVG(persons, uniq){
  </svg>`;
 }
 setInterval(pullHistory, 60000); pullHistory();
+
+/* per-person dwell time */
+async function pullDwell(){
+ try{
+  const d = await (await fetch("/api/dwell")).json();
+  dwellLong.textContent = d.longest_current_stay_s + " s";
+  dwellTable.innerHTML = d.active.map(a =>
+    `<tr><td>#${a.id}</td><td>${a.current_spot_s.toFixed(0)}s in spot</td><td>${a.in_view_s.toFixed(0)}s in view</td></tr>`).join("")
+    || "<tr><td colspan='3'>nobody in frame</td></tr>";
+ }catch(e){}
+}
+setInterval(pullDwell, 1000); pullDwell();
 </script>
 </body>
 </html>

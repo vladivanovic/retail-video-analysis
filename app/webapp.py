@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from .config import load_settings
 from .detector import Detector
+from .dwell import DwellTracker
 from .heatmap import Heatmap
 from .ingest import FrameSource
 from .store import Store
@@ -26,6 +27,7 @@ detector = Detector(settings.model, settings.conf, settings.imgsz, settings.devi
 telemetry = Telemetry()
 store = Store()
 heatmap = Heatmap()
+dwell = DwellTracker()
 
 _state_lock = threading.Lock()
 _state = {"jpeg": None, "seq": 0}
@@ -47,6 +49,13 @@ def _pipeline():
         telemetry.update(dets, ms)
         store.record(dets)
         heatmap.update(dets, frame.shape)
+        dwell_events = dwell.update(dets, frame.shape)
+        for d in dets:  # seconds-in-spot label next to each tracked person
+            if d["id"] in dwell_events:
+                x1, y1 = int(d["xyxy"][0]), int(d["xyxy"][1])
+                cv2.putText(annotated, f"{dwell_events[d['id']]:.0f}s",
+                            (x1, max(14, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.6, (0, 255, 255), 2)
         if ok:
             with _state_lock:
                 _state["jpeg"], _state["seq"] = jpg.tobytes(), seq
@@ -79,6 +88,11 @@ async def api_telemetry():
 @app.get("/api/heatmap")
 async def api_heatmap():
     return JSONResponse(heatmap.snapshot())
+
+
+@app.get("/api/dwell")
+async def api_dwell():
+    return JSONResponse(dwell.snapshot())
 
 
 @app.get("/api/history")
