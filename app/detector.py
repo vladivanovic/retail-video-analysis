@@ -4,17 +4,21 @@ from ultralytics import YOLO
 
 
 class Detector:
-    def __init__(self, model_path: str, conf: float, imgsz: int, device: str):
+    def __init__(self, model_path: str, conf: float, imgsz: int, device: str,
+                 classes: str = ""):
         self.model = YOLO(model_path)
         self.names = self.model.names
         self.conf = conf
         self.imgsz = imgsz
         self.device = device
+        wanted = {c.strip() for c in classes.split(",") if c.strip()}
+        self.class_ids = [i for i, n in self.names.items() if n in wanted] or None
 
     def infer(self, frame: np.ndarray):
         res = self.model.track(
             frame, persist=True, conf=self.conf, iou=0.5, imgsz=self.imgsz,
             device=self.device, tracker="bytetrack.yaml", verbose=False,
+            classes=self.class_ids,
         )[0]
         boxes = res.boxes
         n = len(boxes)

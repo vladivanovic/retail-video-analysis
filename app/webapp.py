@@ -10,7 +10,7 @@ from pathlib import Path
 
 import cv2
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from .config import load_settings
 from .detector import Detector
@@ -21,7 +21,8 @@ from .telemetry import Telemetry
 
 settings = load_settings()
 source = FrameSource(settings)
-detector = Detector(settings.model, settings.conf, settings.imgsz, settings.device)
+detector = Detector(settings.model, settings.conf, settings.imgsz, settings.device,
+                    settings.classes)
 telemetry = Telemetry()
 store = Store()
 heatmap = Heatmap()
@@ -62,7 +63,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="retail-video-analysis", lifespan=lifespan)
 
 
-@app.get("/")
+@app.get("/", response_class=HTMLResponse)
 async def index():
     return Path(__file__).with_name("static").joinpath("index.html").read_text()
 

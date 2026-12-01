@@ -26,6 +26,7 @@ class Settings:
     conf: float
     imgsz: int
     device: str        # "0" (cuda:0) | "cpu"
+    classes: str       # comma-separated allowlist, empty = all model classes
     port: int
     max_fps: float
     reconnect_s: float
@@ -38,6 +39,7 @@ def load_settings() -> Settings:
         conf=float(os.getenv("RVA_CONF", "0.25")),
         imgsz=int(os.getenv("RVA_IMGSZ", "640")),
         device=os.getenv("RVA_DEVICE", "0"),
+        classes=os.getenv("RVA_CLASSES", ""),
         port=int(os.getenv("RVA_PORT", "8099")),
         max_fps=float(os.getenv("RVA_MAX_FPS", "30")),
         reconnect_s=float(os.getenv("RVA_RECONNECT_S", "5")),
