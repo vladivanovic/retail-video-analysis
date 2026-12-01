@@ -65,6 +65,7 @@ Open `http://<host>:8099/`.
 | `RVA_PORT` | `8099` | web port (8000-8002 reserved for vLLM on this host) |
 | `RVA_MAX_FPS` | `30` | static-image source rate cap |
 | `RVA_RECONNECT_S` | `5` | RTSP reconnect backoff cap |
+| `RVA_TZ_OFFSET_H` | `9` | hour offset for footfall time-of-day filters (JST, no DST) |
 
 ## Verified environment (Jetson AGX Orin, L4T R39.2.2 / CUDA 13.2)
 

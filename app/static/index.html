@@ -45,6 +45,25 @@
  <span class="lbl" data-i18n="history_card">busiest times of day — per hour, last 24 h</span>
  <div id="chart"></div>
 </div>
+<div class="card" style="max-width:1400px;margin-top:16px">
+ <span class="lbl" data-i18n="footfall_card">footfall analysis — filtered heatmap on camera snapshot</span>
+ <div style="margin:10px 0;font-size:13px">
+  <label data-i18n="from_h">from hour</label> <select id="ffFrom"></select>
+  <label data-i18n="to_h" style="margin-left:12px">to hour</label> <select id="ffTo"></select>
+  <label data-i18n="days_lbl" style="margin-left:12px">days back</label>
+  <select id="ffDays"><option value="1">1</option><option value="7" selected>7</option><option value="30">30</option></select>
+  <button id="ffRefresh" data-i18n="refresh_snap" style="margin-left:12px">refresh snapshot</button>
+ </div>
+ <div class="overlay-wrap" style="max-width:960px"><img id="snap" alt=""><canvas id="heatSel"></canvas></div>
+ <table style="max-width:960px">
+  <tr><td data-i18n="people_det">person detections</td><td id="ffPeople">–</td>
+      <td data-i18n="uniq_trk">unique tracks</td><td id="ffTracks">–</td></tr>
+  <tr><td data-i18n="busiest_hour">busiest hour</td><td id="ffHour">–</td>
+      <td data-i18n="hottest_zone">hottest zone</td><td id="ffZone">–</td></tr>
+ </table>
+ <p id="ffNote" style="display:none;color:#8b949e;font-size:13px" data-i18n="no_data">no data in this window yet</p>
+ <p style="color:#8b949e;font-size:12px" data-i18n="tz_note">times are Japan Standard Time (UTC+9)</p>
+</div>
 <script>
 const I18N = {
  en: {
@@ -64,6 +83,18 @@ const I18N = {
   no_hist: "no history yet — accumulating…",
   s_in_spot: "s in spot",
   s_in_view: "s in view",
+  footfall_card: "footfall analysis — filtered heatmap on camera snapshot",
+  from_h: "from hour",
+  to_h: "to hour",
+  days_lbl: "days back",
+  refresh_snap: "refresh snapshot",
+  people_det: "person detections",
+  uniq_trk: "unique tracks",
+  busiest_hour: "busiest hour",
+  hottest_zone: "hottest zone",
+  tz_note: "times are Japan Standard Time (UTC+9)",
+  no_data: "no data in this window yet",
+  end_of_day: "end of day",
  },
  ja: {
   title: "retail-video-analysis — リアルタイム YOLO26 テレメトリ",
@@ -82,6 +113,18 @@ const I18N = {
   no_hist: "履歴はまだありません — 蓄積中…",
   s_in_spot: "秒 同一位置",
   s_in_view: "秒 映像内",
+  footfall_card: "フットフォール分析 — カメラ静止画上の絞り込みヒートマップ",
+  from_h: "開始時刻",
+  to_h: "終了時刻",
+  days_lbl: "遡る日数",
+  refresh_snap: "スナップショット更新",
+  people_det: "人の検出数",
+  uniq_trk: "固有トラック数",
+  busiest_hour: "最も混雑した時間帯",
+  hottest_zone: "最も滞留の多いエリア",
+  tz_note: "時刻は日本標準時（UTC+9）",
+  no_data: "この期間のデータはまだありません",
+  end_of_day: "終日",
  }
 };
 let LANG = new URLSearchParams(location.search).get("lang")
@@ -180,6 +223,41 @@ async function pullDwell(){
  }catch(e){}
 }
 setInterval(pullDwell, 1000); pullDwell();
+
+/* footfall analysis: time-filtered heatmap on static camera snapshot */
+const FF = { from: document.getElementById("ffFrom"), to: document.getElementById("ffTo"),
+             days: document.getElementById("ffDays") };
+for (let h = 0; h <= 23; h++)
+  FF.from.add(new Option(String(h).padStart(2, "0") + ":00", h));
+for (let h = 1; h <= 24; h++)
+  FF.to.add(new Option((h === 24 ? `24:00 (${t("end_of_day")})` : String(h).padStart(2, "0") + ":00"), h));
+FF.from.value = 0; FF.to.value = 24;
+const hc2 = document.getElementById("heatSel"), hx2 = hc2.getContext("2d");
+function refreshSnap(){
+ document.getElementById("snap").src = "/api/snapshot?ts=" + Date.now();
+}
+async function pullFootfall(){
+ try{
+  const q = `from_hour=${FF.from.value}&to_hour=${FF.to.value}&days=${FF.days.value}`;
+  const f = await (await fetch("/api/footfall?" + q)).json();
+  hc2.width = f.grid_w * 12; hc2.height = f.grid_h * 12;
+  hx2.clearRect(0, 0, hc2.width, hc2.height);
+  for (let y = 0; y < f.grid_h; y++) for (let x = 0; x < f.grid_w; x++){
+   const v = f.cells[y][x];
+   if (v <= 0) continue;
+   hx2.fillStyle = `rgba(255,60,0,${Math.min(0.85, v / f.peak * 0.85)})`;
+   hx2.fillRect(x * 12, y * 12, 12, 12);
+  }
+  ffPeople.textContent = f.total_detections.toLocaleString();
+  ffTracks.textContent = f.unique_tracks.toLocaleString();
+  ffHour.textContent = f.busiest_hour == null ? "–" : String(f.busiest_hour).padStart(2, "0") + ":00";
+  ffZone.textContent = f.busiest_cell ? `y${f.busiest_cell.y}x${f.busiest_cell.x}` : "–";
+  ffNote.style.display = f.total_detections === 0 ? "block" : "none";
+ }catch(e){}
+}
+[FF.from, FF.to, FF.days].forEach(el => el.addEventListener("change", pullFootfall));
+document.getElementById("ffRefresh").addEventListener("click", () => { refreshSnap(); pullFootfall(); });
+refreshSnap(); pullFootfall();
 </script>
 </body>
 </html>

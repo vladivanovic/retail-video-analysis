@@ -2,6 +2,7 @@
 
 Powers the busiest-times-of-day line. One writer thread, batched commits.
 """
+import os
 import queue
 import sqlite3
 import threading
@@ -25,6 +26,13 @@ CREATE TABLE IF NOT EXISTS track_events(
 );
 CREATE INDEX IF NOT EXISTS idx_te_ts ON track_events(ts);
 CREATE INDEX IF NOT EXISTS idx_mc_bucket ON minute_counts(bucket);
+CREATE TABLE IF NOT EXISTS cell_counts(
+  bucket INTEGER,      -- minute epoch (UTC)
+  cell_idx INTEGER,    -- gy * GRID_W + gx
+  n INTEGER,
+  PRIMARY KEY(bucket, cell_idx)
+);
+CREATE INDEX IF NOT EXISTS idx_cc_bucket ON cell_counts(bucket);
 """
 
 
@@ -39,10 +47,15 @@ class Store(threading.Thread):
         self.q = queue.Queue()
         self._seen = set()
         self._stop = threading.Event()
+        self.tz_offset_h = int(os.getenv("RVA_TZ_OFFSET_H", "9"))  # JST, no DST
 
     def record(self, dets: list):
         if dets:
-            self.q.put((time.time(), dets))
+            self.q.put(("dets", time.time(), dets))
+
+    def record_cells(self, deltas: dict, minute_bucket: int):
+        if deltas:
+            self.q.put(("cells", minute_bucket, dict(deltas)))
 
     def stop(self):
         self._stop.set()
@@ -50,9 +63,20 @@ class Store(threading.Thread):
     def run(self):
         while not (self._stop.is_set() and self.q.empty()):
             try:
-                ts, dets = self.q.get(timeout=0.5)
+                item = self.q.get(timeout=0.5)
             except queue.Empty:
                 continue
+            if item[0] == "cells":
+                _, cbucket, deltas = item
+                cur = self.conn.cursor()
+                cur.executemany(
+                    "INSERT INTO cell_counts(bucket, cell_idx, n) VALUES(?,?,?) "
+                    "ON CONFLICT(bucket, cell_idx) DO UPDATE SET n = n + excluded.n",
+                    [(cbucket, i, n) for i, n in deltas.items()],
+                )
+                self.conn.commit()
+                continue
+            _, ts, dets = item
             bucket = int(ts // 60) * 60
             counts = {}
             events = []
@@ -95,3 +119,54 @@ class Store(threading.Thread):
         )
         uniques = [{"ts": h, "n": n} for h, n in cur.fetchall()]
         return {"hours": hours, "per_class": per_class, "unique_tracks_per_hour": uniques}
+
+    def footfall(self, from_hour: int, to_hour: int, days: int) -> dict:
+        """Time-windowed heatmap grid + people stats over the last `days` days.
+
+        Hour-of-day is JST (tz offset, no DST). from_hour == to_hour = full day;
+        to_hour < from_hour wraps past midnight.
+        """
+        from .heatmap import GRID_H, GRID_W
+
+        now = int(time.time())
+        since = now - days * 86400
+        off = self.tz_offset_h
+
+        def hour_cond():
+            if from_hour == to_hour:
+                return "1=1"
+            if from_hour < to_hour:
+                return f"h >= {from_hour} AND h < {to_hour}"
+            return f"(h >= {from_hour} OR h < {to_hour})"
+
+        cur = self.conn.cursor()
+        cur.execute(
+            f"SELECT cell_idx, SUM(n) FROM ("
+            f"SELECT bucket, cell_idx, n, ((bucket/3600 + {off}) % 24) AS h"
+            f" FROM cell_counts WHERE bucket >= ?) WHERE {hour_cond()}"
+            f" GROUP BY cell_idx", (since,))
+        grid = [[0] * GRID_W for _ in range(GRID_H)]
+        total, peak, busiest_cell = 0, 0, None
+        for idx, n in cur.fetchall():
+            gy, gx = divmod(idx, GRID_W)
+            grid[gy][gx] = n
+            total += n
+            if n > peak:
+                peak, busiest_cell = n, {"y": gy, "x": gx}
+        cur.execute(
+            f"SELECT h, SUM(n) FROM ("
+            f"SELECT bucket, n, ((bucket/3600 + {off}) % 24) AS h"
+            f" FROM cell_counts WHERE bucket >= ?) WHERE {hour_cond()}"
+            f" GROUP BY h ORDER BY h", (since,))
+        per_hour = [{"h": h, "n": n} for h, n in cur.fetchall()]
+        busiest_hour = max(per_hour, key=lambda p: p["n"])["h"] if per_hour else None
+        cur.execute(
+            f"SELECT COUNT(DISTINCT track_id) FROM ("
+            f"SELECT ts, track_id, ((ts/3600 + {off}) % 24) AS h"
+            f" FROM track_events WHERE ts >= ?) WHERE {hour_cond()}", (since,))
+        uniq = cur.fetchone()[0]
+        return {"grid_w": GRID_W, "grid_h": GRID_H, "cells": grid, "peak": peak,
+                "total_detections": total, "unique_tracks": uniq,
+                "per_hour": per_hour, "busiest_hour": busiest_hour,
+                "busiest_cell": busiest_cell, "from_hour": from_hour,
+                "to_hour": to_hour, "days": days}

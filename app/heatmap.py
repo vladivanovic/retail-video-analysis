@@ -5,6 +5,16 @@ GRID_W = 32
 GRID_H = 18
 
 
+def cell_index(xyxy, h, w, grid_w: int = GRID_W, grid_h: int = GRID_H):
+    """Map a bbox to (grid_y, grid_x) of its centroid cell, or None."""
+    if not xyxy or len(xyxy) != 4:
+        return None
+    x1, y1, x2, y2 = xyxy
+    gx = min(grid_w - 1, max(0, int((x1 + x2) / 2 / w * grid_w)))
+    gy = min(grid_h - 1, max(0, int((y1 + y2) / 2 / h * grid_h)))
+    return gy, gx
+
+
 class Heatmap:
     def __init__(self, grid_w: int = GRID_W, grid_h: int = GRID_H, classes=("person",)):
         self.grid_w = grid_w

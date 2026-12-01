@@ -10,12 +10,13 @@ from pathlib import Path
 
 import cv2
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import (HTMLResponse, JSONResponse, Response,
+                               StreamingResponse)
 
 from .config import load_settings
 from .detector import Detector
 from .dwell import DwellTracker
-from .heatmap import Heatmap
+from .heatmap import GRID_H, GRID_W, Heatmap, cell_index
 from .ingest import FrameSource
 from .store import Store
 from .telemetry import Telemetry
@@ -30,12 +31,15 @@ heatmap = Heatmap()
 dwell = DwellTracker()
 
 _state_lock = threading.Lock()
-_state = {"jpeg": None, "seq": 0}
+_state = {"jpeg": None, "seq": 0, "raw_jpeg": None}
 
 
 def _pipeline():
     """Grabs the freshest frame, infers, publishes annotated JPEG + telemetry."""
     last_seq = -1
+    minute_buf = {}  # cell_idx -> person hits this minute (flushed to store)
+    cur_minute = int(time.time() // 60)
+    last_snap = 0.0
     while True:
         frame, seq = source.latest()
         if frame is None or seq == last_seq:
@@ -56,6 +60,24 @@ def _pipeline():
                 cv2.putText(annotated, f"{dwell_events[d['id']]:.0f}s",
                             (x1, max(14, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX,
                             0.6, (0, 255, 255), 2)
+        # per-minute per-cell person counts -> SQLite (time-filtered footfall)
+        m = int(time.time() // 60)
+        if m != cur_minute:
+            store.record_cells(minute_buf, cur_minute * 60)
+            minute_buf, cur_minute = {}, m
+        for d in dets:
+            if d["class"] == "person":
+                c = cell_index(d.get("xyxy"), frame.shape[0], frame.shape[1])
+                if c is not None:
+                    idx = c[0] * GRID_W + c[1]
+                    minute_buf[idx] = minute_buf.get(idx, 0) + 1
+        # throttled raw-frame snapshot for the static footfall background
+        if time.time() - last_snap > 10.0:
+            ok2, raw = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            if ok2:
+                with _state_lock:
+                    _state["raw_jpeg"] = raw.tobytes()
+            last_snap = time.time()
         if ok:
             with _state_lock:
                 _state["jpeg"], _state["seq"] = jpg.tobytes(), seq
@@ -93,6 +115,23 @@ async def api_heatmap():
 @app.get("/api/dwell")
 async def api_dwell():
     return JSONResponse(dwell.snapshot())
+
+
+@app.get("/api/snapshot")
+async def api_snapshot():
+    """Latest raw camera frame as JPEG (static background for footfall panel)."""
+    with _state_lock:
+        jpg = _state.get("raw_jpeg")
+    if jpg is None:
+        return Response(status_code=503)
+    return Response(content=jpg, media_type="image/jpeg")
+
+
+@app.get("/api/footfall")
+async def api_footfall(from_hour: int = 0, to_hour: int = 24, days: int = 7):
+    from_hour = max(0, min(from_hour, 23))
+    to_hour = max(0, min(to_hour, 24))
+    return JSONResponse(store.footfall(from_hour, to_hour, max(1, min(days, 30))))
 
 
 @app.get("/api/history")
