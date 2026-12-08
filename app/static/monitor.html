@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>retail-video-analysis monitor</title>
+<style>
+ body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;margin:0;padding:16px}
+ h1{font-size:18px;color:#58a6ff;margin:4px 0 8px}
+ .card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;margin-bottom:16px;max-width:900px}
+ .row{display:flex;gap:12px;flex-wrap:wrap}
+ .stat{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px 12px;min-width:160px}
+ .lbl{font-size:11px;color:#8b949e}
+ .val{font-size:16px;font-weight:600}
+ a{color:#58a6ff}
+</style>
+</head>
+<body>
+<h1>Monitor — model &amp; detector status</h1>
+<p><a href="/">← dashboard</a> · <a href="/admin">admin</a></p>
+<div class="card">
+ <div class="row" id="stats"></div>
+</div>
+<script>
+async function load(){
+  const s=await fetch('/api/status').then(r=>r.json());
+  const items=[
+    ["model", s.model],
+    ["device", s.device],
+    ["detector", s.detector + (s.process_alive===null?"": (s.process_alive?" (alive)":" (dead)"))],
+    ["frames processed", s.frames_processed],
+    ["inference ms", s.inference_ms],
+    ["capture fps", s.capture_fps],
+    ["privacy", s.privacy],
+    ["capacity", s.capacity],
+    ["uptime s", s.uptime_s],
+    ["schema version", s.schema_version],
+  ];
+  document.getElementById('stats').innerHTML=items.map(([k,v])=>
+    `<div class="stat"><div class="lbl">${k}</div><div class="val">${v}</div></div>`).join('');
+}
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>

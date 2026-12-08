@@ -24,6 +24,7 @@
 <div class="langbar">
  <a href="?lang=en" id="lang-en">English</a>
  <a href="?lang=ja" id="lang-ja">日本語</a>
+ <a href="/admin">admin</a>
 </div>
 <h1 data-i18n="title">retail-video-analysis — live YOLO26 telemetry</h1>
 <div class="grid">
@@ -34,6 +35,9 @@
   <div class="stat" id="fps">–</div><div class="lbl" data-i18n="infer_fps">inference fps</div>
   <div class="stat" id="ms">–</div><div class="lbl" data-i18n="infer_ms">inference latency</div>
   <div class="stat" id="tracks">–</div><div class="lbl" data-i18n="uniq_tracks">unique tracks seen</div>
+  <div class="stat" id="occ">–</div><div class="lbl">occupancy / capacity</div>
+  <div class="stat" id="flow">–</div><div class="lbl">entries / exits (net)</div>
+  <div id="zonesBox" style="font-size:13px;margin-top:6px"></div>
   <table id="counts"></table>
  </div>
  <div class="card"><span class="lbl" data-i18n="dwell_card">dwell — seconds in current spot (per person)</span>
@@ -140,10 +144,15 @@ function applyLang(){
 }
 applyLang();
 
-function render(tl){
+const occ = document.getElementById("occ");
+const flow = document.getElementById("flow");
+const zonesBox = document.getElementById("zonesBox");
  fps.textContent = tl.infer_fps + " fps";
  ms.textContent = tl.inference_ms + " ms";
  tracks.textContent = tl.unique_tracks_seen;
+ if (occ) occ.textContent = tl.occupancy + (tl.capacity ? " / " + tl.capacity : "");
+ if (flow) flow.textContent = (tl.entries||0) + " / " + (tl.exits||0) + " (" + (tl.net_flow||0) + ")";
+ if (zonesBox) zonesBox.innerHTML = Object.entries(tl.zones||{}).map(([z,n])=>`${z}: ${n}`).join(" · ");
  counts.innerHTML = Object.entries(tl.current_counts)
    .map(([c,n]) => `<tr><td>${c}</td><td>${n}</td></tr>`).join("")
    || `<tr><td colspan='2'>${t("no_det")}</td></tr>`;
