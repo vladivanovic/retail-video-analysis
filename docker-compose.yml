@@ -1,0 +1,20 @@
+version: "3.9"
+services:
+  rva:
+    build: .
+    ports:
+      - "${RVA_PORT:-8099}:8099"
+    environment:
+      RVA_SOURCE: ${RVA_SOURCE:-demo}
+      RVA_DEVICE: ${RVA_DEVICE:-cpu}
+      RVA_MODEL: ${RVA_MODEL:-models/yolo26n.pt}
+      RVA_CONF: ${RVA_CONF:-0.25}
+      RVA_IMGSZ: ${RVA_IMGSZ:-640}
+      RVA_CAPACITY: ${RVA_CAPACITY:-0}
+      RVA_PRIVACY: ${RVA_PRIVACY:-none}
+      RVA_RETENTION_DAYS: ${RVA_RETENTION_DAYS:-30}
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+      - ./.env:/app/.env:ro
+    restart: unless-stopped

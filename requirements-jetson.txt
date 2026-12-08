@@ -1,0 +1,8 @@
+# Jetson (L4T / CUDA 13.2) overlay on top of requirements.txt.
+# Usage:  pip install -r requirements-jetson.txt
+--extra-index-url https://download.pytorch.org/whl/cu132
+--pre
+torch
+torchvision
+-r requirements.txt
+EOF

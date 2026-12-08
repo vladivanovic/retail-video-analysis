@@ -26,20 +26,25 @@ model never builds a backlog. RTSP URLs are never logged with credentials.
 - **When-busiest:** per-minute class counts + unique-track first-seens persisted
   to `data/telemetry.db` (SQLite, git-ignored); `/api/history?hours=24` returns
   hourly series — rendered as the "busiest times of day" line chart.
-- Basket tracking: COCO `person` covers footfall zero-shot; basket detection
-  needs a fine-tune (see Training-data plan — Universe basket sets are
-  seed-size only).
+- Basket tracking: out of scope (person-only analytics).
 
 ## Setup
 
 ```bash
+# One-shot (detects macOS vs Jetson):
+./setup.sh
+
+# Or manually:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -U pip
-pip install -r requirements.txt
-# Jetson only — Tegra-good torch (see Verified environment):
-pip install --pre torch torchvision --extra-index-url https://download.pytorch.org/whl/cu132
+pip install -r requirements.txt          # macOS / CPU
+# Jetson only:
+pip install -r requirements-jetson.txt
 ```
+
+Model weights are git-ignored; download `models/yolo26n.pt` per `models/MANIFEST.md`
+(or let Ultralytics fetch it on first run).
 
 ## Run
 
@@ -49,6 +54,9 @@ RVA_SOURCE=rtsp://user:pass@camera/stream python -m app.webapp
 # camera-less bring-up:
 RVA_SOURCE=demo python -m app.webapp
 RVA_SOURCE=/path/to/clip.mp4 python -m app.webapp
+
+# Override any setting via flags (e.g. on a Mac without CUDA):
+python -m app.webapp --device mps --source demo --port 8099
 ```
 
 Open `http://<host>:8099/`.
@@ -59,13 +67,16 @@ Open `http://<host>:8099/`.
 |---|---|---|
 | `RVA_SOURCE` | `demo` | `rtsp://...`, image/video path, or `demo` |
 | `RVA_MODEL` | `models/yolo26n.pt` | weights (git-ignored, see `models/MANIFEST.md`) |
-| `RVA_CONF` | `0.25` | confidence threshold |
+| `RVA_CONF` | `0.25` | confidence threshold (raise to `0.3`–`0.4` to drop borderline false positives) |
+| `RVA_CLASSES` | `person` | comma-separated class allowlist. Defaults to `person` (non-people filtered out). Empty = all COCO classes. |
 | `RVA_IMGSZ` | `640` | inference size |
-| `RVA_DEVICE` | `0` | cuda device, or `cpu` |
+| `RVA_DEVICE` | auto | cuda device (`0`), `cpu`, or `mps` (Apple Metal). Empty/auto → `0` if CUDA available else `cpu` |
 | `RVA_PORT` | `8099` | web port (8000-8002 reserved for vLLM on this host) |
 | `RVA_MAX_FPS` | `30` | static-image source rate cap |
 | `RVA_RECONNECT_S` | `5` | RTSP reconnect backoff cap |
 | `RVA_TZ_OFFSET_H` | `9` | hour offset for footfall time-of-day filters (JST, no DST) |
+| `RVA_LINE_AXIS` | `y` | entry/exit tripwire axis (`x` or `y`) |
+| `RVA_LINE_POSITION` | `0.5` | entry/exit tripwire normalized position |
 
 ## Verified environment (Jetson AGX Orin, L4T R39.2.2 / CUDA 13.2)
 
@@ -79,40 +90,31 @@ Open `http://<host>:8099/`.
 `models/` holds local weights (git-ignored — see `models/MANIFEST.md` for
 provenance). Starter: `yolo26n.pt` from the Ultralytics assets release.
 
-## Training-data plan (for retail fine-tuning)
-
-COCO-pretrained YOLO26 already gives person/backpack/handbag/suitcase zero-shot —
-enough for footfall and dwell baselines. Fine-tune when we need retail-specific
-classes:
-
-| Need | Dataset | Source | Notes |
-|---|---|---|---|
-| Shelf products (dense) | SKU-110K — 11.7K imgs, 1.7M boxes, single class `object` | Auto-downloads via `data=SKU-110K.yaml` (13.6 GB) | Academic/non-commercial license — research only |
-| Shopping cart / basket / corral | Roboflow Universe cart collections (e.g. Shopping Cart Dataset, CC BY 4.0) | `universe.roboflow.com` — exports native YOLO26 TXT | Small sets; good seed, add own frames |
-| Checkout / product use-case packs | Roboflow Universe product-detection collections | `universe.roboflow.com/use-cases/product-detection` | License varies per dataset — check per pack |
-| Person/queue scene variety | Open Images V7 (`Person`, `Shopping cart`, ...) | Google — export via FiftyOne to YOLO | Class mapping needed |
-
-Sizing rule of thumb: ~1.5-3k labeled images per new class for a YOLO26n/s
-fine-tune. Roboflow sets land directly in YOLO26 format; SKU-110K converts via
-the Ultralytics download script. Training on the Orin is feasible (systemd-run
-`MemoryMax=48G` escape for the Hermes cgroup), or train in the cloud and drop
-weights into `models/`.
-
-Note: this host's egress goes through Cisco Secure Access TLS inspection. The
-Cisco root is trusted system-wide, but Python's requests uses its own certifi
-bundle — set `REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt` (already
-in `.env`) for any Python HTTP to intercepted domains.
-
 ## Roadmap
 
 - [x] RTSP ingest → YOLO26 inference loop (freshest-frame, auto-reconnect)
 - [x] Detection → structured telemetry (classes, counts, tracks, FPS)
 - [x] Web app: live annotated stream + telemetry dashboard (MJPEG + WS)
 - [x] Footfall heatmap + busiest-times-of-day history (SQLite-backed)
+- [x] Entry/exit line counting
+- [x] Zone polygons (JSON via /admin) with per-zone counts
+- [x] Alerting (webhook + email) via /admin
+- [x] Occupancy vs capacity tracking
+- [x] Data retention & rollup (configurable days)
+- [x] Prometheus metrics endpoint (/metrics)
+- [x] Privacy mode (blur/box)
+- [x] CoreML export utility (app/export.py)
+- [x] Adaptive inference size + dynamic JPEG quality
+- [x] Multiprocessing detector (optional)
+- [x] Dockerfile + docker-compose
+- [x] Unit tests
 - [ ] Meraki MV RTSP link provisioning via Meraki API (camera offline)
-- [ ] Basket fine-tune (seed set downloaded; needs self-collected frames)
-- [ ] Zone polygons for per-region queue counts
+- [ ] Zone polygon graphical editor (currently JSON via /admin)
+- [ ] Cross-session re-identification (heuristic, optional, experimental)
+- [ ] Report export (CSV/PDF) + scheduled digest
+- [ ] Multi-camera support
 - [ ] TensorRT engine export for Jetson deployment
+- [ ] Admin authentication (plan: session cookie + bcrypt password in data/admin.json; protect /admin and /api/* config endpoints; env RVA_ADMIN_USER/RVA_ADMIN_PASS bootstrap)
 
 ## License note
 
