@@ -272,7 +272,10 @@ def unique_track_count():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global detector, process_detector
+    global detector, process_detector, store, source
+    # Fresh per-lifecycle instances (threads are not restartable).
+    source = FrameSource(settings)
+    store = Store(tz_offset_h=settings.tz_offset_h)
     # CoreML export on demand
     if settings.export:
         try:

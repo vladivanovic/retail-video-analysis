@@ -90,5 +90,99 @@ async function syncMeraki(){
 }
 refreshMeraki();
 </script>
+
+<div class="card">
+ <h2>Zone editor (graphical)</h2>
+ <p style="font-size:12px;color:#8b949e">Click on the snapshot to add polygon points. Finish polygon, name it, add to list, then Save zones.</p>
+ <canvas id="zoneCanvas" width="640" height="360" style="border:1px solid #30363d;cursor:crosshair;max-width:100%"></canvas>
+ <div class="row">
+  <div><label>Zone name</label><input id="zoneName" value="zone1" /></div>
+  <div style="display:flex;align-items:end;gap:8px">
+   <button onclick="finishPoly()">Finish polygon</button>
+   <button onclick="clearCurrent()">Clear current</button>
+  </div>
+ </div>
+ <div id="zoneList" style="font-size:12px;margin-top:8px"></div>
+ <button onclick="saveZonesFromEditor()">Save zones</button>
+ <div id="zestatus"></div>
+</div>
+
+<script>
+let canvas=document.getElementById('zoneCanvas');
+let ctx=canvas.getContext('2d');
+let bgImg=new Image();
+let current=[]; // points normalized 0..1
+let zones=[];   // list of {name, polygon:[[x,y],...]}
+
+function loadSnapshot(){
+  bgImg.onload=()=>draw();
+  bgImg.src='/api/snapshot?'+Date.now();
+}
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(bgImg.complete && bgImg.naturalWidth) ctx.drawImage(bgImg,0,0,canvas.width,canvas.height);
+  // existing zones
+  ctx.strokeStyle='rgba(88,166,255,0.9)';
+  ctx.lineWidth=2;
+  for(const z of zones){
+    ctx.beginPath();
+    z.polygon.forEach((pt,i)=>{
+      const x=pt[0]*canvas.width, y=pt[1]*canvas.height;
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    });
+    ctx.closePath(); ctx.stroke();
+  }
+  // current
+  if(current.length){
+    ctx.strokeStyle='rgba(255,200,0,0.95)';
+    ctx.beginPath();
+    current.forEach((pt,i)=>{
+      const x=pt[0]*canvas.width, y=pt[1]*canvas.height;
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+    for(const pt of current){
+      ctx.fillStyle='rgba(255,200,0,1)';
+      ctx.beginPath(); ctx.arc(pt[0]*canvas.width,pt[1]*canvas.height,4,0,Math.PI*2); ctx.fill();
+    }
+  }
+  renderZoneList();
+}
+function renderZoneList(){
+  document.getElementById('zoneList').innerHTML = zones.map((z,i)=>
+    `<div>${i+1}. ${z.name} (${z.polygon.length} pts) <button onclick="removeZone(${i})">remove</button></div>`).join('') || '<em>no zones</em>';
+}
+function removeZone(i){ zones.splice(i,1); draw(); }
+canvas.addEventListener('click', e=>{
+  const r=canvas.getBoundingClientRect();
+  const x=(e.clientX-r.left)/r.width;
+  const y=(e.clientY-r.top)/r.height;
+  current.push([+x.toFixed(4), +y.toFixed(4)]);
+  draw();
+});
+function finishPoly(){
+  if(current.length<3){ alert('need at least 3 points'); return; }
+  const name=document.getElementById('zoneName').value || 'zone';
+  zones.push({name, polygon: current.map(p=>[p[0],p[1]])});
+  current=[];
+  draw();
+}
+function clearCurrent(){ current=[]; draw(); }
+async function saveZonesFromEditor(){
+  const r=await fetch('/api/zones',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({zones})});
+  document.getElementById('zestatus').textContent=await r.text();
+  // also sync textarea if present
+  const ta=document.getElementById('zones');
+  if(ta) ta.value=JSON.stringify(zones,null,2);
+}
+// load existing
+(async function(){
+  try{
+    const z=await fetch('/api/zones').then(r=>r.json());
+    zones=z.zones||[];
+  }catch(e){}
+  loadSnapshot();
+})();
+</script>
 </body>
 </html>
