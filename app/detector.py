@@ -9,14 +9,15 @@ class Detector:
         self.model = YOLO(model_path)
         self.names = self.model.names
         self.conf = conf
-        self.imgsz = imgsz
+        self.imgsz = imgsz if imgsz and imgsz > 0 else 640
         self.device = device
         wanted = {c.strip() for c in classes.split(",") if c.strip()}
         self.class_ids = [i for i, n in self.names.items() if n in wanted] or None
 
-    def infer(self, frame: np.ndarray):
+    def infer(self, frame: np.ndarray, imgsz: int = None):
+        sz = imgsz if imgsz and imgsz > 0 else self.imgsz
         res = self.model.track(
-            frame, persist=True, conf=self.conf, iou=0.5, imgsz=self.imgsz,
+            frame, persist=True, conf=self.conf, iou=0.5, imgsz=sz,
             device=self.device, tracker="bytetrack.yaml", verbose=False,
             classes=self.class_ids,
         )[0]
