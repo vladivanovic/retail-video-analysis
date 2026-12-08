@@ -33,21 +33,52 @@ CREATE TABLE IF NOT EXISTS cell_counts(
   PRIMARY KEY(bucket, cell_idx)
 );
 CREATE INDEX IF NOT EXISTS idx_cc_bucket ON cell_counts(bucket);
+
+CREATE TABLE IF NOT EXISTS meraki_orgs(
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  url TEXT
+);
+CREATE TABLE IF NOT EXISTS meraki_networks(
+  id TEXT PRIMARY KEY,
+  org_id TEXT,
+  name TEXT,
+  product_types TEXT,
+  timezone TEXT
+);
+CREATE TABLE IF NOT EXISTS meraki_devices(
+  serial TEXT PRIMARY KEY,
+  network_id TEXT,
+  name TEXT,
+  model TEXT,
+  mac TEXT,
+  lan_ip TEXT,
+  firmware TEXT
+);
+
 """
 
 
 class Store(threading.Thread):
-    def __init__(self, db_path: Path = DB_PATH):
+    def __init__(self, db_path: Path = DB_PATH, tz_offset_h: int = None):
         super().__init__(daemon=True, name="store")
         db_path = Path(db_path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.executescript(SCHEMA)
-        self.conn.commit()
+        # Schema versioning via PRAGMA user_version (bump when schema changes).
+        ver = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        if ver == 0:
+            self.conn.execute("PRAGMA user_version = 1")
+            self.conn.commit()
+        # Migration hook: add future version steps here.
+        self._schema_version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         self.q = queue.Queue()
         self._seen = set()
         self._stop = threading.Event()
-        self.tz_offset_h = int(os.getenv("RVA_TZ_OFFSET_H", "9"))  # JST, no DST
+        if tz_offset_h is None:
+            tz_offset_h = int(os.getenv("RVA_TZ_OFFSET_H", "9"))
+        self.tz_offset_h = int(tz_offset_h)
 
     def record(self, dets: list):
         if dets:
@@ -130,21 +161,23 @@ class Store(threading.Thread):
 
         now = int(time.time())
         since = now - days * 86400
-        off = self.tz_offset_h
+        off = int(self.tz_offset_h)
 
-        def hour_cond():
-            if from_hour == to_hour:
-                return "1=1"
-            if from_hour < to_hour:
-                return f"h >= {from_hour} AND h < {to_hour}"
-            return f"(h >= {from_hour} OR h < {to_hour})"
+        if from_hour == to_hour:
+            allowed = list(range(24))
+        elif from_hour < to_hour:
+            allowed = list(range(from_hour, to_hour))
+        else:
+            allowed = list(range(from_hour, 24)) + list(range(0, to_hour))
+        placeholders = ",".join("?" for _ in allowed)
 
         cur = self.conn.cursor()
         cur.execute(
-            f"SELECT cell_idx, SUM(n) FROM ("
-            f"SELECT bucket, cell_idx, n, ((bucket/3600 + {off}) % 24) AS h"
-            f" FROM cell_counts WHERE bucket >= ?) WHERE {hour_cond()}"
-            f" GROUP BY cell_idx", (since,))
+            "SELECT cell_idx, SUM(n) FROM cell_counts "
+            "WHERE bucket >= ? AND ((bucket/3600 + ?) % 24) IN (" + placeholders + ") "
+            "GROUP BY cell_idx",
+            (since, off, *allowed),
+        )
         grid = [[0] * GRID_W for _ in range(GRID_H)]
         total, peak, busiest_cell = 0, 0, None
         for idx, n in cur.fetchall():
@@ -154,16 +187,18 @@ class Store(threading.Thread):
             if n > peak:
                 peak, busiest_cell = n, {"y": gy, "x": gx}
         cur.execute(
-            f"SELECT h, SUM(n) FROM ("
-            f"SELECT bucket, n, ((bucket/3600 + {off}) % 24) AS h"
-            f" FROM cell_counts WHERE bucket >= ?) WHERE {hour_cond()}"
-            f" GROUP BY h ORDER BY h", (since,))
+            "SELECT ((bucket/3600 + ?) % 24) AS h, SUM(n) FROM cell_counts "
+            "WHERE bucket >= ? AND ((bucket/3600 + ?) % 24) IN (" + placeholders + ") "
+            "GROUP BY h ORDER BY h",
+            (off, since, off, *allowed),
+        )
         per_hour = [{"h": h, "n": n} for h, n in cur.fetchall()]
         busiest_hour = max(per_hour, key=lambda p: p["n"])["h"] if per_hour else None
         cur.execute(
-            f"SELECT COUNT(DISTINCT track_id) FROM ("
-            f"SELECT ts, track_id, ((ts/3600 + {off}) % 24) AS h"
-            f" FROM track_events WHERE ts >= ?) WHERE {hour_cond()}", (since,))
+            "SELECT COUNT(DISTINCT track_id) FROM track_events "
+            "WHERE ts >= ? AND ((ts/3600 + ?) % 24) IN (" + placeholders + ")",
+            (since, off, *allowed),
+        )
         uniq = cur.fetchone()[0]
         return {"grid_w": GRID_W, "grid_h": GRID_H, "cells": grid, "peak": peak,
                 "total_detections": total, "unique_tracks": uniq,

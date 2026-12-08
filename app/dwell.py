@@ -62,7 +62,7 @@ class DwellTracker:
                 t["max_cell_s"] = max(t["max_cell_s"], t["last"] - t["cell_since"])
                 self.departed[tid] = {"total_s": round(t["last"] - t["first"], 1),
                                       "max_cell_s": round(t["max_cell_s"], 1)}
-            if len(self.departed) > self.max_departed:  # keep the newest half
+            if len(self.departed) > self.max_departed:  # keep the longest-staying half
                 newest = sorted(self.departed.items(),
                                 key=lambda kv: kv[1]["total_s"] * -1)[:self.max_departed // 2]
                 self.departed = dict(newest)
