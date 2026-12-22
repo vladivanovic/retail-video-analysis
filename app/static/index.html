@@ -147,6 +147,7 @@ applyLang();
 const occ = document.getElementById("occ");
 const flow = document.getElementById("flow");
 const zonesBox = document.getElementById("zonesBox");
+function render(tl){
  fps.textContent = tl.infer_fps + " fps";
  ms.textContent = tl.inference_ms + " ms";
  tracks.textContent = tl.unique_tracks_seen;
@@ -225,9 +226,15 @@ setInterval(pullHistory, 60000); pullHistory();
 async function pullDwell(){
  try{
   const d = await (await fetch("/api/dwell")).json();
+  const tel = await (await fetch("/api/telemetry")).json().catch(()=>({reid_map:{}}));
+  const rm = tel.reid_map || {};
+  // invert reid_map (track->visitor) already
   dwellLong.textContent = d.longest_current_stay_s + " s";
-  dwellTable.innerHTML = d.active.map(a =>
-    `<tr><td>#${a.id}</td><td>${a.current_spot_s.toFixed(0)}${t("s_in_spot")}</td><td>${a.in_view_s.toFixed(0)}${t("s_in_view")}</td></tr>`).join("")
+  dwellTable.innerHTML = d.active.map(a => {
+    const vid = rm[String(a.id)];
+    const label = vid ? `V${vid} (#${a.id})` : `#${a.id}`;
+    return `<tr><td>${label}</td><td>${a.current_spot_s.toFixed(0)}${t("s_in_spot")}</td><td>${a.in_view_s.toFixed(0)}${t("s_in_view")}</td></tr>`;
+  }).join("")
     || `<tr><td colspan='3'>${t("nobody")}</td></tr>`;
  }catch(e){}
 }

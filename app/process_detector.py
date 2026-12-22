@@ -114,7 +114,7 @@ class ProcessDetector:
             self.in_q.put((seq, frame, eff_imgsz), timeout=1)
         except Exception:
             return [], None, 0.0
-        deadline = time.time() + 30
+        deadline = time.time() + 8
         while time.time() < deadline:
             try:
                 item = self.out_q.get(timeout=1)
@@ -143,7 +143,7 @@ class ProcessDetector:
         except Exception:
             pass
         try:
-            self.proc.join(timeout=5)
+            self.proc.join(timeout=1.5)
         except Exception:
             pass
         if self.proc.is_alive():
@@ -153,7 +153,7 @@ class ProcessDetector:
                 pass
         for q in (self.in_q, self.out_q):
             try:
+                q.cancel_join_thread()
                 q.close()
-                q.join_thread()
             except Exception:
                 pass

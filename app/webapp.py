@@ -66,18 +66,18 @@ process_detector = None
 telemetry = Telemetry()
 store = Store(tz_offset_h=settings.tz_offset_h)
 heatmap = Heatmap()
-dwell = DwellTracker()
+dwell = DwellTracker(hysteresis_s=settings.dwell_hysteresis_s)
 zones = ZoneSet(settings.zones_file)
 line_counter = LineCounter(axis=settings.line_axis, position=settings.line_position)
 alerts = AlertManager(settings.alerts_file)
-reid = ReIDGallery(model_path=settings.reid_model) if settings.reid else None
+reid = ReIDGallery(ttl_s=settings.reid_ttl_s, model_path=settings.reid_model) if settings.reid else None
 
 _state_lock = threading.Lock()
 _state = {"jpeg": None, "seq": 0, "raw_jpeg": None}
 _extra_lock = threading.Lock()
 _extra = {"zones": {}, "occupancy": 0, "capacity": settings.capacity,
           "entries": 0, "exits": 0, "net": 0,
-          "unique_visitors": 0, "privacy": settings.privacy}
+          "unique_visitors": 0, "privacy": settings.privacy, "reid_map": {}}
 _pipeline_stop = threading.Event()
 _pipeline_thread = None
 
@@ -119,7 +119,7 @@ def _infer(frame):
         if annotated is None:
             if detector is None:
                 detector = Detector(settings.model, settings.conf, settings.imgsz or 640,
-                                    settings.device, settings.classes)
+                                    settings.device, settings.classes, settings.tracker)
             t0 = time.time()
             dets, annotated = detector.infer(frame, eff)
             ms = (time.time() - t0) * 1000
@@ -174,14 +174,17 @@ def _pipeline():
         if annotated is None:
             annotated = frame.copy()
         annotated = _blur_persons(annotated, dets)
-        # dwell seconds label
+        # dwell seconds label (+ stable visitor id when reid is on)
         dwell_events = dwell.update(dets, frame.shape)
         for d in dets:
             if d["id"] in dwell_events:
                 x1, y1 = int(d["xyxy"][0]), int(d["xyxy"][1])
-                cv2.putText(annotated, f"{dwell_events[d['id']]:.0f}s",
-                            (x1, max(14, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.6, (0, 255, 255), 2)
+                base = f"{dwell_events[d['id']]:.0f}s"
+                vid = reid_map.get(d["id"]) if "reid_map" in locals() else None
+                label = f"V{vid} {base}" if vid else f"{base}"  # clean: stable V only
+                cv2.putText(annotated, label,
+                            (x1, max(14, y1 - 20)), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.7, (0, 255, 255), 2)
         if dets:
             last_det_time = time.time()
         # entry/exit
@@ -191,8 +194,9 @@ def _pipeline():
         zcounts = zones.count(dets, frame.shape)
         # reid
         unique_visitors = 0
+        reid_map = {}
         if reid is not None:
-            reid.assign(frame, dets)
+            reid_map = reid.assign(frame, dets)
             unique_visitors = reid.unique_count()
         # telemetry
         telemetry.update(dets, ms)
@@ -234,6 +238,7 @@ def _pipeline():
             _extra["exits"] = le["exits"]
             _extra["net"] = le["net"]
             _extra["unique_visitors"] = unique_visitors if reid else unique_track_count()
+            _extra["reid_map"] = {str(k): v for k,v in (reid_map.items() if reid else {})}
         # metrics
         try:
             FRAMES.inc()
@@ -313,9 +318,15 @@ async def lifespan(_app: FastAPI):
         source.stop()
     except Exception:
         pass
+    # kill worker early so pipeline isn't stuck in 30s infer
+    try:
+        if process_detector is not None:
+            process_detector.close()
+    except Exception:
+        pass
     try:
         if _pipeline_thread is not None:
-            _pipeline_thread.join(timeout=5)
+            _pipeline_thread.join(timeout=1.5)
     except Exception:
         pass
     try:
@@ -431,6 +442,7 @@ async def api_telemetry():
         snap["exits"] = _extra["exits"]
         snap["net_flow"] = _extra["net"]
         snap["unique_visitors"] = _extra["unique_visitors"]
+        snap["reid_map"] = _extra.get("reid_map", {})
         snap["privacy"] = _extra["privacy"]
     return JSONResponse(snap)
 

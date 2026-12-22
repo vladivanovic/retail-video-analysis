@@ -15,7 +15,7 @@ except Exception:
 
 
 class ReIDGallery:
-    def __init__(self, ttl_s: float = 86400.0, threshold: float = 0.75,
+    def __init__(self, ttl_s: float = 86400.0, threshold: float = 0.70,
                  model_path: str = ""):
         self.model_path = model_path
         self._model = None  # real re-ID model hook (not yet wired)

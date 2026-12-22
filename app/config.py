@@ -72,11 +72,13 @@ class Settings:
     zones_file: str = "data/zones.json"
     retention_days: int = 30
     reid: bool = False
+    reid_ttl_s: int = 1800
     reid_model: str = ""   # path to a real re-ID model (optional; heuristic fallback)
     privacy: str = "none"       # none | blur | box
     # Entry/exit tripwire
     line_axis: str = "y"        # "x" or "y"
     line_position: float = 0.5
+    dwell_hysteresis_s: float = 1.8
     # Performance
     export: str = ""            # "" | coreml
     jpeg_quality: int = 80
@@ -139,7 +141,8 @@ def load_settings() -> Settings:
         conf=_conf,
         imgsz=_imgsz,
         device=_dev,
-        classes=os.getenv("RVA_CLASSES", "person"),
+        # permanent person-only (retail footfall): blank/empty in .env means "person"
+        classes=(os.getenv("RVA_CLASSES", "person").strip() or "person"),
         port=_port,
         max_fps=_max_fps,
         reconnect_s=_reconnect,
@@ -149,10 +152,12 @@ def load_settings() -> Settings:
         zones_file=os.getenv("RVA_ZONES_FILE", "data/zones.json"),
         retention_days=_ret,
         reid=_env_bool("RVA_REID", False),
+        reid_ttl_s=_env_int("RVA_REID_TTL_S", 1800),
         reid_model=os.getenv("RVA_REID_MODEL", ""),
         privacy=os.getenv("RVA_PRIVACY", "none"),
         line_axis=_line_axis,
         line_position=_line_pos,
+        dwell_hysteresis_s=_env_float("RVA_DWELL_HYSTERESIS_S", 1.8),
         export=os.getenv("RVA_EXPORT", ""),
         jpeg_quality=_jq,
         adaptive_imgsz=_env_bool("RVA_ADAPTIVE_IMGSZ", True),

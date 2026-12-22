@@ -12,12 +12,14 @@ from .heatmap import GRID_H, GRID_W
 class DwellTracker:
     def __init__(self, grid_w: int = GRID_W, grid_h: int = GRID_H,
                  stale_s: float = 30.0, classes=("person",),
-                 max_departed: int = 5000):
+                 max_departed: int = 5000,
+                 hysteresis_s: float = 1.8):
         self.grid_w = grid_w
         self.grid_h = grid_h
         self.stale_s = stale_s
         self.classes = set(classes)
         self.max_departed = max_departed
+        self.hysteresis_s = hysteresis_s
         self.lock = threading.Lock()
         self.tracks = {}    # id -> state dict (currently in frame)
         self.departed = {}  # id -> summary dict (left the frame)
@@ -49,12 +51,24 @@ class DwellTracker:
                 if t is None:
                     t = self.tracks[tid] = {"first": now, "last": now,
                                             "cell": cell, "cell_since": now,
-                                            "max_cell_s": 0.0}
+                                            "max_cell_s": 0.0,
+                                            "pending": None, "pending_since": None}
                 else:
                     t["last"] = now
                     if cell != t["cell"]:
-                        t["max_cell_s"] = max(t["max_cell_s"], now - t["cell_since"])
-                        t["cell"], t["cell_since"] = cell, now
+                        # hysteresis: require sustained cell for hysteresis_s before switching spot
+                        if t.get("pending") != cell:
+                            t["pending"] = cell
+                            t["pending_since"] = now
+                        elif now - (t.get("pending_since") or now) >= self.hysteresis_s:
+                            t["max_cell_s"] = max(t["max_cell_s"], now - t["cell_since"])
+                            t["cell"], t["cell_since"] = cell, now
+                            t["pending"] = None
+                            t["pending_since"] = None
+                    else:
+                        # back to current cell -> clear pending
+                        t["pending"] = None
+                        t["pending_since"] = None
                 events[tid] = now - t["cell_since"]
             for tid in [k for k, v in self.tracks.items()
                         if now - v["last"] > self.stale_s]:
